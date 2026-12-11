@@ -166,7 +166,11 @@ def _route_map(serve_status: Mapping[str, Any]) -> dict[str, str]:
     web = serve_status.get("Web")
     if not isinstance(web, dict):
         return routes
-    for host_config in web.values():
+    # dev_stack publishes only on HTTPS port 443. Paths on other listeners
+    # must not overwrite the managed listener's routes.
+    for host, host_config in web.items():
+        if not isinstance(host, str) or not host.endswith(":443"):
+            continue
         if not isinstance(host_config, dict):
             continue
         handlers = host_config.get("Handlers")

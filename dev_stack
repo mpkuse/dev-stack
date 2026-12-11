@@ -900,6 +900,18 @@ process_is_alive() {
   [[ -n "$pid" ]] && kill -0 "$pid" >/dev/null 2>&1
 }
 
+# All managed routes are published with --https=443. Other HTTPS listeners
+# may legitimately serve the same path with a different backend.
+tailscale_https_routes_text() {
+  tailscale serve status 2>/dev/null | awk '
+    /^https?:\/\// {
+      managed = ($1 ~ /^https:\/\/[^/:]+(:443)?\/?$/)
+      next
+    }
+    managed { print }
+  '
+}
+
 recorded_target_matches() {
   local path="$1"
   local target="$2"
@@ -907,12 +919,13 @@ recorded_target_matches() {
   if serve_json="$(tailscale serve status --json 2>/dev/null)"; then
     jq -e --arg path "$path" --arg target "$target" '
       def norm: if . == "/" then "/" else rtrimstr("/") end;
-      [.Web[]?.Handlers? | to_entries[]? | select((.key | norm) == ($path | norm)) | .value.Proxy]
+      [(.Web // {} | to_entries[]? | select(.key | endswith(":443")))
+       | .value.Handlers? | to_entries[]? | select((.key | norm) == ($path | norm)) | .value.Proxy]
       | any(. == $target)
     ' <<<"$serve_json" >/dev/null 2>&1
     return
   fi
-  tailscale serve status 2>/dev/null | grep -E "^[|]-{2} ${path}([[:space:]]|$)" | grep -F "$target" >/dev/null 2>&1
+  tailscale_https_routes_text | grep -E "^[|]-{2} ${path}([[:space:]]|$)" | grep -F "$target" >/dev/null 2>&1
 }
 
 tailscale_route_present() {
@@ -921,12 +934,13 @@ tailscale_route_present() {
   if serve_json="$(tailscale serve status --json 2>/dev/null)"; then
     jq -e --arg path "$path" '
       def norm: if . == "/" then "/" else rtrimstr("/") end;
-      [.Web[]?.Handlers? | to_entries[]? | select((.key | norm) == ($path | norm))]
+      [(.Web // {} | to_entries[]? | select(.key | endswith(":443")))
+       | .value.Handlers? | to_entries[]? | select((.key | norm) == ($path | norm))]
       | length > 0
     ' <<<"$serve_json" >/dev/null 2>&1
     return
   fi
-  tailscale serve status 2>/dev/null | grep -E "^[|]-{2} ${path}([[:space:]]|$)" >/dev/null 2>&1
+  tailscale_https_routes_text | grep -E "^[|]-{2} ${path}([[:space:]]|$)" >/dev/null 2>&1
 }
 
 find_tailscale_url() {
